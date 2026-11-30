@@ -1,5 +1,6 @@
 import contextlib
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Union
 
 from faststream._internal.endpoint.publisher import PublisherUsecase
@@ -56,7 +57,9 @@ class PubSubPublisher(PublisherUsecase):
             config = self._outer_config
             with contextlib.suppress(AlreadyExists):
                 await config.connection.publisher.create_topic(
-                    request=self._topic.to_proto(config.project_id)
+                    request=replace(self._topic, name=self.topic).to_proto(
+                        config.project_id
+                    )
                 )
 
     @override
