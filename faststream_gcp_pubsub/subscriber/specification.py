@@ -5,6 +5,7 @@ from faststream.specification.asyncapi.utils import resolve_payloads
 from faststream.specification.schema import Message, Operation, SubscriberSpec
 
 from faststream_gcp_pubsub.broker.config import PubSubBrokerConfig
+from faststream_gcp_pubsub.schemas import with_prefix
 
 from .config import PubSubSubscriberSpecificationConfig
 
@@ -27,12 +28,12 @@ class PubSubSubscriberSpecification(
 
     @property
     def subscription(self) -> str:
-        return f"{self._outer_config.prefix}{self.config.subscription.name}"
+        return with_prefix(self._outer_config.prefix, self.config.subscription.name)
 
     @property
     def topic(self) -> str:
         """The topic a message arrives on: the channel a consumer and a publisher share."""
-        return f"{self._outer_config.prefix}{self.config.topic.name}"
+        return with_prefix(self._outer_config.prefix, self.config.topic.name)
 
     @property
     def channel_labels(self) -> list[str]:

@@ -3,6 +3,7 @@ from faststream.specification.asyncapi.utils import resolve_payloads
 from faststream.specification.schema import Message, Operation, PublisherSpec
 
 from faststream_gcp_pubsub.broker.config import PubSubBrokerConfig
+from faststream_gcp_pubsub.schemas import with_prefix
 
 from .config import PubSubPublisherSpecificationConfig
 
@@ -14,7 +15,7 @@ class PubSubPublisherSpecification(
 
     @property
     def topic(self) -> str:
-        return f"{self._outer_config.prefix}{self.config.topic.name}"
+        return with_prefix(self._outer_config.prefix, self.config.topic.name)
 
     @property
     def name(self) -> str:

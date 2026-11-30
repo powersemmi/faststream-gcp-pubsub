@@ -9,6 +9,7 @@ from google.api_core.exceptions import AlreadyExists
 from typing_extensions import override
 
 from faststream_gcp_pubsub.response import PubSubPublishCommand
+from faststream_gcp_pubsub.schemas import with_prefix
 
 if TYPE_CHECKING:
     from faststream._internal.basic_types import SendableMessage
@@ -43,7 +44,7 @@ class PubSubPublisher(PublisherUsecase):
     @property
     def topic(self) -> str:
         """The topic name, router prefix included."""
-        return f"{self._outer_config.prefix}{self._topic.name}"
+        return with_prefix(self._outer_config.prefix, self._topic.name)
 
     @property
     def topic_schema(self) -> "PubSubTopic":
