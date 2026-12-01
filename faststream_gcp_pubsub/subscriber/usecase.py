@@ -215,6 +215,7 @@ class PubSubBaseSubscriber(TasksMixin, SubscriberUsecase[PubSubRawMessage]):
         raw_msg: PubSubRawMessage | None = None
         with anyio.move_on_after(timeout):
             while raw_msg is None:
+                await settler.room()
                 try:
                     response = await client.pull(
                         subscription=self.path, max_messages=1, timeout=timeout
@@ -222,7 +223,7 @@ class PubSubBaseSubscriber(TasksMixin, SubscriberUsecase[PubSubRawMessage]):
                 except exceptions.DeadlineExceeded:
                     break
                 for received in type(response).pb(response).received_messages:
-                    await settler.lease(received.ack_id)
+                    settler.hold((received.ack_id,))
                     raw_msg = self._wrap(received, settler)
 
         async_parser, async_decoder = self._get_parser_and_decoder()
