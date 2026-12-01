@@ -22,8 +22,12 @@ order the service received them. Publish them one after another, awaiting each c
 concurrent calls reach the service in any order.
 
 A subscriber handles the messages of one key one after another, in that order, also with
-[`max_workers`](consuming.md#concurrency). When a message is nacked, the service sends it again
-and the later messages of its key after it.
+[`max_workers`](consuming.md#concurrency).
+
+The order holds while handlers succeed. When a message is nacked, the subscriber goes on with
+the next message of the key. The service sends the nacked one again, and the later messages of
+its key after it. The same happens when a lease runs out. A handler can then see `1, 2, 1, 2`,
+so it has to accept a message it has already handled.
 
 ## Message ids
 
