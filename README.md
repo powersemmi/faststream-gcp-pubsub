@@ -180,9 +180,9 @@ dead-letter policy.
 
 ### Leases and flow control
 
-The subscriber reads through a streaming pull and keeps each message leased: it extends the ack
-deadline of every message in work until the handler settles it, up to `max_lease`. Flow control
-bounds what is held at once:
+The subscriber reads through a streaming pull and leases each message as it arrives: it extends
+the ack deadline of every message it holds, those waiting for a free handler included, until the
+handler settles it, up to `max_lease`. Flow control bounds what is held at once:
 
 ```python
 from faststream import FastStream

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections import deque
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -33,15 +34,23 @@ MAX_BACKOFF = 10.0
 class StreamingPull:
     """Reads one subscription through a streaming pull, reopening the stream on transient errors.
 
-    Yields raw ``ReceivedMessage`` protobufs, each already leased in the settler.
+    A reader task takes every response as it arrives and leases all its deliveries at once,
+    so a delivery waiting for a free handler keeps its lease. The stream is not read further
+    while the settler holds ``max_messages`` deliveries. Iteration yields raw
+    ``ReceivedMessage`` protobufs in arrival order.
     """
 
     __slots__ = (
         "_attempt",
+        "_buffer",
         "_call",
         "_client",
         "_client_id",
+        "_error",
+        "_finished",
         "_log",
+        "_reader",
+        "_ready",
         "_settler",
         "_stopped",
         "path",
@@ -64,6 +73,13 @@ class StreamingPull:
         self._stopped = False
         # failed opens in a row; a delivered response resets it
         self._attempt = 0
+        # leased deliveries not yet handed over, in arrival order
+        self._buffer: deque[Any] = deque()
+        # set when the buffer gains a delivery or the reader ends
+        self._ready = asyncio.Event()
+        self._reader: asyncio.Task[None] | None = None
+        self._finished = False
+        self._error: BaseException | None = None
 
     async def _requests(self) -> AsyncIterator[StreamingPullRequest]:
         flow = self._settler.flow
@@ -78,8 +94,8 @@ class StreamingPull:
             await asyncio.sleep(HEARTBEAT)
             yield StreamingPullRequest()
 
-    async def _read(self) -> AsyncIterator[Any]:
-        """One stream, from open to its first error; every delivery is leased first."""
+    async def _read(self) -> None:
+        """One stream, from open to its first error; every response is leased on arrival."""
         settler = self._settler
         self._call = await self._client.streaming_pull(
             requests=self._requests(),
@@ -92,15 +108,18 @@ class StreamingPull:
                 settler.exactly_once = (
                     raw.subscription_properties.exactly_once_delivery_enabled
                 )
-            for received in raw.received_messages:
-                await settler.lease(received.ack_id)
-                yield received
+            received = raw.received_messages
+            if received:
+                settler.hold(m.ack_id for m in received)
+                self._buffer.extend(received)
+                self._ready.set()
+            await settler.room()
 
-    async def __aiter__(self) -> AsyncIterator[Any]:
+    async def _reopen(self) -> None:
+        """Read stream after stream until stopped; a terminal error is raised."""
         while not self._stopped:
             try:
-                async for received in self._read():
-                    yield received
+                await self._read()
             # the stream is reopened in this loop, so the handler belongs inside it
             except exceptions.GoogleAPICallError as e:  # ruff: ignore[try-except-in-loop]
                 if self._stopped:
@@ -114,15 +133,50 @@ class StreamingPull:
                     logging.WARNING,
                 )
                 await asyncio.sleep(delay)
-            except asyncio.CancelledError:
-                if self._stopped:
-                    return
-                raise
             finally:
                 self._call = None
 
+    async def _run(self) -> None:
+        """The reader task: reads until stopped, keeps a terminal error for the consumer."""
+        try:
+            await self._reopen()
+        except asyncio.CancelledError:
+            if not self._stopped:
+                raise
+        except Exception as e:
+            # handed to the consumer, which raises it once the buffer is drained
+            self._error = e
+        finally:
+            self._finished = True
+            self._ready.set()
+
+    async def __aiter__(self) -> AsyncIterator[Any]:
+        if self._reader is None:
+            self._reader = asyncio.create_task(self._run())
+        buffer, ready = self._buffer, self._ready
+        try:
+            while True:
+                if buffer:
+                    yield buffer.popleft()
+                    continue
+                if self._finished:
+                    if self._error is not None:
+                        raise self._error
+                    return
+                ready.clear()
+                await ready.wait()
+        finally:
+            self.stop()
+
     def stop(self) -> None:
-        """Stop reading: the stream is cancelled, a delivery being handled is not."""
+        """Stop reading and return the deliveries not handed over; one being handled stays."""
         self._stopped = True
         if self._call is not None:
             self._call.cancel()
+        if self._reader is not None and not self._reader.done():
+            self._reader.cancel()
+        if self._buffer:
+            self._settler.give_back(m.ack_id for m in self._buffer)
+            self._buffer.clear()
+        self._finished = True
+        self._ready.set()
