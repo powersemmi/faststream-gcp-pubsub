@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections import defaultdict
 from datetime import timedelta
 from typing import Any
 from unittest.mock import MagicMock
@@ -18,6 +19,9 @@ from faststream_gcp_pubsub import (
     PubSubTopic,
     RetryPolicy,
 )
+from faststream_gcp_pubsub.message import PubSubRawMessage
+from faststream_gcp_pubsub.subscriber.settler import Settler
+from faststream_gcp_pubsub.testing import RawReceivedMessage, TestPubSubBroker
 from tests.brokers.base.consume import BrokerRealConsumeTestcase
 
 from .basic import PubSubTestcaseConfig
@@ -271,6 +275,104 @@ def test_flow_control_refuses_impossible_limits() -> None:
         FlowControl(ack_deadline=9)
     with pytest.raises(ValueError, match="ack_deadline"):
         FlowControl(ack_deadline=601)
+
+
+async def _handle_with_workers(handle: Any, deliveries: list[tuple[str, str]]) -> None:
+    """Hand ``(message_id, ordering_key)`` deliveries to ``handle`` through the stream."""
+    broker = PubSubBroker(project_id="p", apply_types=True)
+    done = asyncio.Event()
+    handled = 0
+
+    subscriber = broker.subscriber("s", max_workers=4)
+
+    @subscriber
+    async def handler(m: Any, msg: PubSubMessage) -> None:
+        nonlocal handled
+        try:
+            await handle(msg)
+        finally:
+            handled += 1
+            if handled == len(deliveries):
+                done.set()
+
+    test_broker = TestPubSubBroker(broker)
+    async with test_broker:
+        for message_id, key in deliveries:
+            received = RawReceivedMessage(ack_id=message_id)
+            received.message.message_id = message_id
+            received.message.ordering_key = key
+            test_broker.service.backlog[subscriber.path].put_nowait(received)
+        await subscriber.start()
+        try:
+            await asyncio.wait_for(done.wait(), 5)
+        finally:
+            await subscriber.stop()
+
+
+@pytest.mark.asyncio()
+async def test_workers_handle_an_ordering_key_in_order_and_others_alongside() -> None:
+    started: dict[str, asyncio.Event] = defaultdict(asyncio.Event)
+    in_flight: dict[str, int] = defaultdict(int)
+    overlapped: list[str] = []
+    order: dict[str, list[str]] = defaultdict(list)
+
+    async def handle(msg: PubSubMessage) -> None:
+        key = msg.ordering_key
+        started[msg.message_id].set()
+        order[key].append(msg.message_id)
+        in_flight[key] += 1
+        if key and in_flight[key] > 1:
+            overlapped.append(msg.message_id)
+        # each waits for a delivery of another key, or with no key, to run alongside it
+        alongside = {"a1": "b1", "b1": "a1", "u1": "u2", "u2": "u1"}.get(msg.message_id)
+        if alongside is not None:
+            await asyncio.wait_for(started[alongside].wait(), 1)
+        await asyncio.sleep(0.01)
+        in_flight[key] -= 1
+
+    await _handle_with_workers(
+        handle,
+        [
+            ("a1", "a"),
+            ("a2", "a"),
+            ("a3", "a"),
+            ("b1", "b"),
+            ("b2", "b"),
+            ("u1", ""),
+            ("u2", ""),
+        ],
+    )
+
+    assert overlapped == []
+    assert order == {"a": ["a1", "a2", "a3"], "b": ["b1", "b2"], "": ["u1", "u2"]}
+
+
+@pytest.mark.asyncio()
+async def test_workers_hand_out_the_next_of_a_key_once_its_failed_one_is_nacked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    b_started = asyncio.Event()
+    nack = Settler.nack
+
+    async def record_nack(self: Settler, message: PubSubRawMessage) -> None:
+        events.append(f"nack {message.ack_id}")
+        await nack(self, message)
+
+    monkeypatch.setattr(Settler, "nack", record_nack)
+
+    async def handle(msg: PubSubMessage) -> None:
+        events.append(f"start {msg.message_id}")
+        if msg.message_id == "a1":
+            # a1 fails only after a delivery received later has started
+            await asyncio.wait_for(b_started.wait(), 1)
+            raise ValueError
+        if msg.message_id == "b1":
+            b_started.set()
+
+    await _handle_with_workers(handle, [("a1", "a"), ("a2", "a"), ("b1", "b")])
+
+    assert events.index("nack a1") < events.index("start a2")
 
 
 def test_workers_beyond_the_flow_limit_are_refused() -> None:

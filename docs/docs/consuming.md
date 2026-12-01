@@ -72,5 +72,9 @@ By default a subscriber handles one message at a time. `max_workers` handles tha
 --8<-- "docs/docs_src/consuming/workers.py"
 ```
 
+Messages that share an [ordering key](publishing.md#ordering-keys) are still handled one at a
+time, in the order they arrive: the next one starts when the handler of the one before it
+returns. Messages with other keys, or with no key, run alongside them.
+
 `max_workers` works together with [flow control](leases-and-flow-control.md): the subscriber
 reads at most `max_messages` messages that are not settled.
