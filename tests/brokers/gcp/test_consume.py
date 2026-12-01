@@ -344,7 +344,9 @@ async def test_workers_handle_an_ordering_key_in_order_and_others_alongside() ->
     )
 
     assert overlapped == []
-    assert order == {"a": ["a1", "a2", "a3"], "b": ["b1", "b2"], "": ["u1", "u2"]}
+    # deliveries with no key go to free workers, which start them in any order
+    assert sorted(order.pop("")) == ["u1", "u2"]
+    assert order == {"a": ["a1", "a2", "a3"], "b": ["b1", "b2"]}
 
 
 @pytest.mark.asyncio()
