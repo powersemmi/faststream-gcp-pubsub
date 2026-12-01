@@ -1,7 +1,8 @@
 # Leases and flow control
 
-The subscriber reads through a streaming pull and keeps each message leased: it extends the ack
-deadline of every message in work until the handler settles it, up to `max_lease`.
+The subscriber reads through a streaming pull and leases each message as it arrives: it extends
+the ack deadline of every message it holds, those waiting for a free handler included, until the
+handler settles it, up to `max_lease`.
 `FlowControl` bounds what the subscriber holds at once.
 
 ```python title="service.py"
@@ -10,14 +11,14 @@ deadline of every message in work until the handler settles it, up to `max_lease
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `max_messages` | 1000 | Deliveries held at once, unsettled. The stream is not read further until one settles. At least 1. |
+| `max_messages` | 1000 | Deliveries held at once, unsettled. The stream is not read further while this many are held. At least 1. |
 | `max_bytes` | 100 MiB | Payload bytes held at once. The service stops sending past it. |
 | `ack_deadline` | 60 s | The length of a lease before it is extended, 10 to 600. |
-| `max_lease` | 3600 s | The longest a delivery is held. Past it the lease is no longer extended and the service redelivers the message. |
+| `max_lease` | 3600 s | The longest a delivery is held, counted from its arrival. Past it the lease is no longer extended and the service redelivers the message. |
 | `ack_batch_wait` | 0.05 s | How long acks and nacks wait to be sent together. |
 
-Choose `max_lease` above the longest time a handler can take. A handler that outlives it loses
-its message to a redelivery.
+Choose `max_lease` above the longest time a message can wait for a handler and be handled. A
+message held longer is redelivered.
 
 ## Batched settlement
 

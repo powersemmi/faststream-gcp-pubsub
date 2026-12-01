@@ -128,6 +128,38 @@ class TestConsume(PubSubTestcaseConfig, BrokerRealConsumeTestcase):
         assert mock.call_count == 1
         assert await self._drain(admin, queue) == []
 
+    @pytest.mark.slow()
+    @pytest.mark.parametrize("workers", (1, 2))
+    async def test_a_backlog_is_leased_while_it_waits(
+        self, queue: str, admin: Admin, event: asyncio.Event, workers: int
+    ) -> None:
+        broker = self.get_broker(apply_types=True)
+        count = 4 * workers
+        calls: list[int] = []
+        done: set[int] = set()
+
+        @broker.subscriber(
+            PubSub(queue, declare=True, ack_deadline_seconds=10),
+            flow_control=FlowControl(ack_deadline=10),
+            max_workers=workers,
+        )
+        async def handler(m: int) -> None:
+            calls.append(m)
+            # the last deliveries wait longer than the ack deadline for a free handler
+            await asyncio.sleep(4)
+            done.add(m)
+            if len(done) == count:
+                event.set()
+
+        async with broker:
+            await broker.start()
+            await broker.publish_batch(*range(count), topic=queue)
+            await asyncio.wait_for(event.wait(), 25)
+            await asyncio.sleep(1)
+
+        assert sorted(calls) == list(range(count))
+        assert await self._drain(admin, queue) == []
+
     async def test_ack_after_stop_raises(self, queue: str, event: asyncio.Event) -> None:
         broker = self.get_broker(apply_types=True)
         kept: list[PubSubMessage] = []

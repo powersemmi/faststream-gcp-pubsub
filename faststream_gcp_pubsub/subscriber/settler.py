@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -27,11 +27,11 @@ class FlowControl:
 
     Attributes:
         max_messages: deliveries held at once, unsettled; the stream is not read further
-            until one settles.
+            while this many are held.
         max_bytes: payload bytes held at once; the service stops sending past it.
         ack_deadline: seconds a lease lasts before it is extended, 10 to 600.
-        max_lease: seconds a delivery is held at most; past it the lease is no longer
-            extended and the service redelivers the message.
+        max_lease: seconds a delivery is held at most, from its arrival; past it the lease
+            is no longer extended and the service redelivers the message.
         ack_batch_wait: seconds acks and nacks wait to be sent together.
     """
 
@@ -82,8 +82,8 @@ class Settler:
         "_leaser",
         "_log",
         "_nacks",
+        "_room",
         "_send_ack",
-        "_slots",
         "_wake",
         "exactly_once",
         "flow",
@@ -105,7 +105,9 @@ class Settler:
 
         # ack_id -> monotonic time the lease started; insertion order is lease age
         self._leased: dict[str, float] = {}
-        self._slots = asyncio.Semaphore(flow.max_messages)
+        # set while fewer than max_messages deliveries are held
+        self._room = asyncio.Event()
+        self._room.set()
         self._acks = _Batch()
         self._nacks = _Batch()
         self._wake = asyncio.Event()
@@ -124,16 +126,37 @@ class Settler:
             self._flusher = asyncio.create_task(self._flush_loop())
             self._leaser = asyncio.create_task(self._lease_loop())
 
-    async def lease(self, ack_id: str) -> None:
-        """Hold a delivery; waits while ``max_messages`` deliveries are held."""
-        self._leased[ack_id] = time.monotonic()
-        await self._slots.acquire()
+    def hold(self, ack_ids: Iterable[str]) -> None:
+        """Lease deliveries as they arrive; they are extended until settled."""
+        leased = self._leased
+        now = time.monotonic()
+        for ack_id in ack_ids:
+            leased[ack_id] = now
+        if len(leased) >= self.flow.max_messages:
+            self._room.clear()
+
+    async def room(self) -> None:
+        """Wait while ``max_messages`` deliveries are held."""
+        await self._room.wait()
+
+    def give_back(self, ack_ids: Iterable[str]) -> None:
+        """Return held deliveries no handler will see; the service redelivers them at once."""
+        if self._closed:
+            # close() has returned every held delivery already
+            return
+        nacks = self._nacks.ids
+        for ack_id in ack_ids:
+            if self._release(ack_id):
+                nacks.append(ack_id)
+        if nacks:
+            self._wake.set()
 
     def _release(self, ack_id: str) -> bool:
         if self._leased.pop(ack_id, None) is None:
-            # settled twice, or dropped after max_lease: the slot is already free
+            # settled twice, or dropped after max_lease
             return False
-        self._slots.release()
+        if len(self._leased) < self.flow.max_messages:
+            self._room.set()
         return True
 
     async def ack(self, message: "PubSubRawMessage") -> None:
