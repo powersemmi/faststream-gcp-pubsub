@@ -7,7 +7,8 @@ A router groups subscribers and publishers in a module and is included into the 
 ```
 
 `PubSubRouter(prefix="billing-")` prepends the prefix to the topic and subscription names it
-declares: the handler above reads `billing-orders` and publishes to `billing-receipts`.
+declares: the handler above reads `billing-orders` and publishes to `billing-receipts`. A full name that starts with `projects/` is used as it is,
+without the prefix.
 
 ## PubSubRoute and PubSubPublisher
 

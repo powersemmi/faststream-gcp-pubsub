@@ -1,5 +1,6 @@
 import contextlib
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Union
 
 from faststream._internal.endpoint.publisher import PublisherUsecase
@@ -8,6 +9,7 @@ from google.api_core.exceptions import AlreadyExists
 from typing_extensions import override
 
 from faststream_gcp_pubsub.response import PubSubPublishCommand
+from faststream_gcp_pubsub.schemas import with_prefix
 
 if TYPE_CHECKING:
     from faststream._internal.basic_types import SendableMessage
@@ -42,7 +44,7 @@ class PubSubPublisher(PublisherUsecase):
     @property
     def topic(self) -> str:
         """The topic name, router prefix included."""
-        return f"{self._outer_config.prefix}{self._topic.name}"
+        return with_prefix(self._outer_config.prefix, self._topic.name)
 
     @property
     def topic_schema(self) -> "PubSubTopic":
@@ -56,7 +58,9 @@ class PubSubPublisher(PublisherUsecase):
             config = self._outer_config
             with contextlib.suppress(AlreadyExists):
                 await config.connection.publisher.create_topic(
-                    request=self._topic.to_proto(config.project_id)
+                    request=replace(self._topic, name=self.topic).to_proto(
+                        config.project_id
+                    )
                 )
 
     @override

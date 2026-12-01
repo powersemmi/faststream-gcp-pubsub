@@ -15,7 +15,7 @@ from typing_extensions import override
 from faststream_gcp_pubsub.message import PubSubRawMessage
 from faststream_gcp_pubsub.parser import PubSubParser
 from faststream_gcp_pubsub.publisher.fake import PubSubFakePublisher
-from faststream_gcp_pubsub.schemas import PubSubTopic, resource_path
+from faststream_gcp_pubsub.schemas import PubSubTopic, resource_path, with_prefix
 
 from .settler import Settler
 from .stream import StreamingPull
@@ -61,12 +61,12 @@ class PubSubBaseSubscriber(TasksMixin, SubscriberUsecase[PubSubRawMessage]):
     @property
     def subscription(self) -> str:
         """The subscription name, router prefix included."""
-        return f"{self._outer_config.prefix}{self._subscription.name}"
+        return with_prefix(self._outer_config.prefix, self._subscription.name)
 
     @property
     def topic(self) -> str:
         """The topic the subscription is attached to, router prefix included."""
-        return f"{self._outer_config.prefix}{self._topic.name}"
+        return with_prefix(self._outer_config.prefix, self._topic.name)
 
     @property
     def path(self) -> str:

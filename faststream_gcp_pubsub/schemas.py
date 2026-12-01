@@ -32,6 +32,13 @@ def resource_path(project_id: str, kind: str, name: str) -> str:
     return f"projects/{project_id}/{kind}/{name}"
 
 
+def with_prefix(prefix: str, name: str) -> str:
+    """The name a router ``prefix`` gives ``name``; a full resource name is kept as it is."""
+    if name.startswith("projects/"):
+        return name
+    return f"{prefix}{name}"
+
+
 def short_name(name: str) -> str:
     """The id part of a resource name (``orders`` for ``projects/p/topics/orders``)."""
     return name.rsplit("/", 1)[-1]

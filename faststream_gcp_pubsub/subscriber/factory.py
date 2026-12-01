@@ -37,7 +37,7 @@ def create_subscriber(
     )
     if topic is None:
         # A subscription named alone is taken as attached to the topic of the same name.
-        topic_ = PubSubTopic(subscription_.name)
+        topic_ = PubSubTopic(subscription_.name.replace("/subscriptions/", "/topics/"))
     else:
         topic_ = topic if isinstance(topic, PubSubTopic) else PubSubTopic(topic)
 
