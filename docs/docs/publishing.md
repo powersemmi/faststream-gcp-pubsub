@@ -21,6 +21,14 @@ Messages with one ordering key reach a subscription with `enable_message_orderin
 order the service received them. Publish them one after another, awaiting each call:
 concurrent calls reach the service in any order.
 
+A subscriber handles the messages of one key one after another, in that order, also with
+[`max_workers`](consuming.md#concurrency).
+
+The order holds while handlers succeed. When a message is nacked, the subscriber goes on with
+the next message of the key. The service sends the nacked one again, and the later messages of
+its key after it. The same happens when a lease runs out. A handler can then see `1, 2, 1, 2`,
+so it has to accept a message it has already handled.
+
 ## Message ids
 
 `publish` returns the id of the message and `publish_batch` returns a list of ids in the order
