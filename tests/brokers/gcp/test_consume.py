@@ -18,6 +18,7 @@ from faststream_gcp_pubsub import (
     PubSubTopic,
     RetryPolicy,
 )
+from faststream_gcp_pubsub.testing import RawReceivedMessage, TestPubSubBroker
 from tests.brokers.base.consume import BrokerRealConsumeTestcase
 
 from .basic import PubSubTestcaseConfig
@@ -280,3 +281,68 @@ def test_workers_beyond_the_flow_limit_are_refused() -> None:
         broker.subscriber(
             "orders", max_workers=3, flow_control=FlowControl(max_messages=2)
         )
+
+
+async def _handle_past_max_lease(max_workers: int, ordering_key: str) -> list[str]:
+    """Hold every worker, let ``max_lease`` pass for a waiting delivery, then go on."""
+    broker = PubSubBroker(project_id="p", apply_types=True)
+    subscriber = broker.subscriber(
+        "s", max_workers=max_workers, flow_control=FlowControl(max_lease=0)
+    )
+    handled: list[str] = []
+    busy = [f"busy{i}" for i in range(max_workers)]
+    started = {message_id: asyncio.Event() for message_id in busy}
+    last_handled = asyncio.Event()
+    release = asyncio.Event()
+
+    @subscriber
+    async def handler(m: Any, msg: PubSubMessage) -> None:
+        handled.append(msg.message_id)
+        if msg.message_id in started:
+            started[msg.message_id].set()
+            await release.wait()
+        if msg.message_id == "last":
+            last_handled.set()
+
+    def deliver(message_id: str) -> None:
+        received = RawReceivedMessage(ack_id=message_id)
+        received.message.message_id = message_id
+        received.message.ordering_key = ordering_key
+        test_broker.service.backlog[subscriber.path].put_nowait(received)
+
+    test_broker = TestPubSubBroker(broker)
+    async with test_broker:
+        for message_id in busy:
+            deliver(message_id)
+        deliver("waiting")
+        await subscriber.start()
+        try:
+            for event in started.values():
+                await asyncio.wait_for(event.wait(), 1)
+            settler = subscriber._settler
+            assert settler is not None
+            await settler.extend_leases()
+            release.set()
+            deliver("last")
+            await asyncio.wait_for(last_handled.wait(), 1)
+        finally:
+            await subscriber.stop()
+
+    return handled[max_workers:]
+
+
+@pytest.mark.asyncio()
+@pytest.mark.parametrize("max_workers", (1, 2))
+async def test_a_delivery_dropped_at_max_lease_before_its_turn_is_not_handled(
+    max_workers: int,
+) -> None:
+    assert await _handle_past_max_lease(max_workers, ordering_key="") == ["last"]
+
+
+@pytest.mark.asyncio()
+async def test_a_delivery_with_an_ordering_key_is_handled_in_its_turn_past_max_lease() -> (
+    None
+):
+    handled = await _handle_past_max_lease(max_workers=1, ordering_key="a")
+
+    assert handled == ["waiting", "last"]

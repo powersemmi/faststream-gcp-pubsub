@@ -191,6 +191,16 @@ class PubSubBaseSubscriber(TasksMixin, SubscriberUsecase[PubSubRawMessage]):
     def _wrap(self, received: Any, settler: Settler) -> PubSubRawMessage:
         return PubSubRawMessage(received, self.path, settler)
 
+    @override
+    async def consume(self, msg: PubSubRawMessage) -> Any:
+        # Its lease was dropped while it waited for a handler: the service delivers it again,
+        # and handling this copy as well would handle the message twice. With an ordering key
+        # it is handled all the same: skipping it would run the later messages of its key first.
+        settler = self._settler
+        if settler is None or not (msg.ordering_key or settler.holds(msg.ack_id)):
+            return None
+        return await super().consume(msg)
+
     async def _run_consume_loop(self) -> None:
         try:
             await self._consume_loop()
