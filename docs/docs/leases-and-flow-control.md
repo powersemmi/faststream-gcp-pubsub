@@ -18,7 +18,13 @@ handler settles it, up to `max_lease`.
 | `ack_batch_wait` | 0.05 s | How long acks and nacks wait to be sent together. |
 
 Choose `max_lease` above the longest time a message can wait for a handler and be handled. A
-message held longer is redelivered.
+message held longer is redelivered, and the subscriber logs a `WARNING` with the number of
+leases it stopped extending.
+
+A message whose lease was dropped while it still waited for a handler is not handed to it: only
+the copy the service delivers again is. A message with an ordering key is the exception. It is
+handled in its turn, and so is its copy, because skipping it would let the later messages of its
+key run before it.
 
 ## Batched settlement
 
