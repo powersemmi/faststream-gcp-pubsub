@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import logging
 from abc import abstractmethod
@@ -18,6 +19,7 @@ from faststream_gcp_pubsub.parser import PubSubParser
 from faststream_gcp_pubsub.publisher.fake import PubSubFakePublisher
 from faststream_gcp_pubsub.schemas import PubSubTopic, resource_path, with_prefix
 
+from .exit import exit_with_error
 from .settler import Settler
 from .stream import StreamingPull
 
@@ -206,10 +208,25 @@ class PubSubBaseSubscriber(TasksMixin, SubscriberUsecase[PubSubRawMessage]):
         try:
             await self._consume_loop()
         except Exception as e:
-            self._log_with_context(
-                f"Subscription {self.subscription} stopped: {e!r}", logging.ERROR
-            )
-            raise
+            await self._stop_on_terminal_error(e)
+
+    async def _stop_on_terminal_error(self, exc: Exception) -> None:
+        # The stream reopens on every error a retry can fix, so this one is terminal: a missing
+        # subscription or revoked access. A process that keeps running without reading the
+        # subscription looks healthy, so the subscriber stops for good and the app it runs in
+        # exits with the error, the way FastStream's Redis stream subscriber does.
+        self._outer_config.logger.log(
+            f"Subscription {self.subscription} stopped: {exc!r}",
+            logging.CRITICAL,
+            extra=self.get_log_context(None),
+            exc_info=exc,
+        )
+        # `stop()` cancels the subscriber's tasks; this one runs it and must see it through,
+        # so the pending acks still go out.
+        self.tasks.remove(asyncio.current_task())  # type: ignore[arg-type]
+        await self.stop()
+        if app := self._outer_config.context.get("app"):
+            exit_with_error(app, exc)
 
     @override
     async def get_one(
