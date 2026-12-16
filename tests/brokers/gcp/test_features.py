@@ -36,6 +36,42 @@ class TestFeatures(PubSubTestcaseConfig):
 
         assert seen == list(range(20))
 
+    async def test_workers_keep_the_order_of_each_ordering_key(
+        self, queue: str, event: asyncio.Event
+    ) -> None:
+        broker = self.get_broker(apply_types=True)
+        seen: dict[str, list[int]] = {"a": [], "b": []}
+        in_flight = {"a": 0, "b": 0}
+        overlapped: list[int] = []
+        both_keys_in_flight = asyncio.Event()
+
+        @broker.subscriber(
+            PubSub(queue, declare=True, enable_message_ordering=True), max_workers=4
+        )
+        async def handler(m: int, msg: PubSubMessage) -> None:
+            key = msg.ordering_key
+            seen[key].append(m)
+            in_flight[key] += 1
+            if in_flight[key] > 1:
+                overlapped.append(m)
+            if all(in_flight.values()):
+                both_keys_in_flight.set()
+            await asyncio.sleep(0.05)
+            in_flight[key] -= 1
+            if sum(map(len, seen.values())) == 20:
+                event.set()
+
+        async with broker:
+            await broker.start()
+            for i in range(10):
+                for key in "ab":
+                    await broker.publish(i, queue, ordering_key=key)
+            await asyncio.wait_for(event.wait(), self.timeout)
+
+        assert overlapped == []
+        assert seen == {"a": list(range(10)), "b": list(range(10))}
+        assert both_keys_in_flight.is_set()
+
     async def test_attributes_are_headers(
         self, queue: str, mock: MagicMock, event: asyncio.Event
     ) -> None:

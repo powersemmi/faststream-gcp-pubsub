@@ -1,6 +1,7 @@
 import contextlib
 import logging
 from abc import abstractmethod
+from collections import deque
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -281,12 +282,19 @@ class PubSubDefaultSubscriber(PubSubBaseSubscriber):
 
 
 class PubSubConcurrentSubscriber(ConcurrentMixin[PubSubRawMessage], PubSubBaseSubscriber):
-    """Handles up to ``max_workers`` deliveries at once."""
+    """Handles up to ``max_workers`` deliveries at once.
 
-    __slots__ = ()
+    The deliveries of one ordering key are handled one after another, in the order received.
+    """
+
+    __slots__ = ("_held",)
+
+    # A key is here while one delivery of it is with a worker; the deque holds the ones after it.
+    _held: dict[str, deque[PubSubRawMessage]]
 
     @override
     async def start(self) -> None:
+        self._held = {}
         await super().start()
         self.start_consume_task()
 
@@ -295,4 +303,20 @@ class PubSubConcurrentSubscriber(ConcurrentMixin[PubSubRawMessage], PubSubBaseSu
         assert stream is not None
         assert settler is not None
         async for received in stream:
-            await self._put_msg(self._wrap(received, settler))
+            msg = self._wrap(received, settler)
+            if key := msg.ordering_key:
+                if key in self._held:
+                    self._held[key].append(msg)
+                    continue
+                self._held[key] = deque()
+            await self._put_msg(msg)
+
+    @override
+    async def _consume_msg(self, msg: PubSubRawMessage) -> None:
+        await super()._consume_msg(msg)
+        if not (key := msg.ordering_key):
+            return
+        held = self._held[key]
+        while held:
+            await super()._consume_msg(held.popleft())
+        del self._held[key]
