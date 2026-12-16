@@ -67,6 +67,8 @@ testing = [
     "opentelemetry-sdk>=1.24.0,<2.0.0",
     "prometheus-client>=0.20.0,<0.30.0",
     "pytest-cov==7.1.0",
+    # a live test runs a service with `faststream run`
+    "faststream[cli]>=0.7.7,<0.8",
 ]
 docs = [
     # the site is built on a current Python; the plugins need 3.11 or newer

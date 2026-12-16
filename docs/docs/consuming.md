@@ -78,3 +78,20 @@ returns. Messages with other keys, or with no key, run alongside them.
 
 `max_workers` works together with [flow control](leases-and-flow-control.md): the subscriber
 reads at most `max_messages` messages that are not settled.
+
+## Errors that stop a subscriber
+
+The subscriber reopens its stream after an error a retry can fix, such as an unavailable
+service or an aborted stream. These are the codes Google's client retries. Any other error
+stops the subscriber for good: a subscription that does not exist (`NotFound`), access that is
+denied (`PermissionDenied`), and the rest. It makes no difference whether the subscription was
+missing at startup or was deleted, or its access removed, while the service ran.
+
+The subscriber logs the error at `CRITICAL` level with its subscription name and stops. In a
+`FastStream` app, the app then shuts down gracefully: the other subscribers stop reading and
+finish the messages in work. After that `app.run()` raises the error, and `faststream run`
+exits with a non-zero status, so the process manager sees the failure and restarts the service.
+
+A broker run without a `FastStream` app, as in the FastAPI integration, keeps running, and so
+does an `AsgiFastStream` app: the stopped subscriber reports `running` as `False`, and the other
+subscribers go on. An `AsgiFastStream` app raises the error when it shuts down.

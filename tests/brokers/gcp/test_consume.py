@@ -251,7 +251,9 @@ class TestConsume(PubSubTestcaseConfig, BrokerRealConsumeTestcase):
         logger = MagicMock()
         broker = self.get_broker(logger=logger)
 
-        @broker.subscriber(*self.get_subscriber_params(queue)[0])
+        subscriber = broker.subscriber(*self.get_subscriber_params(queue)[0])
+
+        @subscriber
         async def handler(m: Any) -> None: ...
 
         async with broker:
@@ -260,12 +262,14 @@ class TestConsume(PubSubTestcaseConfig, BrokerRealConsumeTestcase):
                 subscription=admin.subscription_path(queue)
             )
             with anyio.fail_after(self.timeout):
-                while not any(  # ruff: ignore[async-busy-wait]
-                    level == logging.ERROR
-                    and text.startswith(f"Subscription {queue} stopped: NotFound")
-                    for (level, text), _ in logger.log.call_args_list
-                ):
+                while subscriber.running:  # ruff: ignore[async-busy-wait]
                     await asyncio.sleep(0.1)
+
+        assert any(
+            level == logging.CRITICAL
+            and text.startswith(f"Subscription {queue} stopped: NotFound")
+            for (level, text), _ in logger.log.call_args_list
+        )
 
 
 def test_flow_control_refuses_impossible_limits() -> None:
