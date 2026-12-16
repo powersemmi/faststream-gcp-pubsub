@@ -120,6 +120,10 @@ class Settler:
         """Deliveries held and not settled."""
         return len(self._leased)
 
+    def holds(self, ack_id: str) -> bool:
+        """Whether the delivery is held: not settled, and its lease not dropped."""
+        return ack_id in self._leased
+
     def start(self) -> None:
         if self._flusher is None:
             self._closed = False
@@ -230,6 +234,12 @@ class Settler:
         ]
         for ack_id in expired:
             self._release(ack_id)
+        if expired:
+            self._log(
+                f"Stopped extending {len(expired)} leases held past max_lease "
+                f"({self.flow.max_lease:g}s): the service will deliver these messages again",
+                logging.WARNING,
+            )
         ids = list(self._leased)
         for start in range(0, len(ids), MAX_IDS_PER_REQUEST):
             await self._attempt(

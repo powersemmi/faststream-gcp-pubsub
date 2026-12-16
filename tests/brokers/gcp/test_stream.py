@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any
 
@@ -88,6 +89,24 @@ async def _until(condition: Callable[[], bool]) -> None:
             await asyncio.sleep(0.01)
 
     await asyncio.wait_for(poll(), 1)
+
+
+@pytest.mark.asyncio()
+async def test_a_lease_dropped_at_max_lease_is_logged_once() -> None:
+    logged: list[tuple[int, str]] = []
+    settler = Settler(
+        flow=FlowControl(max_lease=0),
+        send_ack=_noop,
+        extend=_noop,
+        log=lambda message, level: logged.append((level, message)),
+    )
+    settler.hold(("a", "b"))
+
+    await settler.extend_leases()
+    await settler.extend_leases()
+
+    assert [level for level, _ in logged] == [logging.WARNING]
+    assert "2 leases held past max_lease" in logged[0][1]
 
 
 @pytest.mark.asyncio()
