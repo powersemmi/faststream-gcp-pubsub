@@ -47,7 +47,7 @@ module-name = "faststream_gcp_pubsub"
 
 [dependency-groups]
 lint = [
-    "ruff==0.17.6",
+    "ruff==0.17.7",
     "mypy==2.4.1",
     "types-protobuf",
     "codespell==2.4.3",
